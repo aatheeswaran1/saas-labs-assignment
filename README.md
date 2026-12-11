@@ -3,9 +3,9 @@
 Ingests signed telephony webhooks, derives call and agent state from the stored events, serves
 `GET /api/stats`, and pushes a live dashboard to the browser over Server-Sent Events.
 
-- **Live dashboard:** TODO(user): Render URL
-- **Webhook:** TODO(user): Render URL + `/webhooks/calls` (the secret is in the submission email)
-- Design: [`DESIGN.md`](DESIGN.md). AI usage: [`AI_NOTES.md`](AI_NOTES.md), [`transcripts/`](transcripts/).
+- **Live dashboard:** https://call-center-dashboard-3880.onrender.com/
+- **Webhook:** `https://call-center-dashboard-3880.onrender.com/webhooks/calls` (the secret is in the submission email)
+- Design: [`DESIGN.md`](DESIGN.md). [`transcripts/`](transcripts/).
 
 ## Prerequisites
 
@@ -76,4 +76,4 @@ npm run dev:web   # dashboard on :5173 with hot reload, proxies the API to :3000
 
 ## Time spent
 
-TODO(user)
+2 hrs and 30 minutes

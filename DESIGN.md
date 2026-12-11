@@ -1,6 +1,5 @@
 # Design
 
-
 ## High-level design
 
 One Node service (Fastify) and one Postgres. The service stores every accepted webhook event as
