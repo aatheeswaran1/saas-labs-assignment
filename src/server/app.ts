@@ -4,6 +4,7 @@ import Fastify, { type FastifyServerOptions } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import type pg from 'pg';
 import type { Config } from './config.js';
+import { apiRoutes } from './api.js';
 import { webhookRoutes } from './webhook.js';
 
 export interface AppDeps {
@@ -36,6 +37,7 @@ export function buildApp({ config, pool, logger = false, webDir = resolve('dist/
   app.get('/health', async () => ({ status: 'ok' }));
 
   app.register(webhookRoutes, { pool, webhookSecret: config.webhookSecret });
+  app.register(apiRoutes, { pool });
 
   // The built dashboard. Absent in dev (Vite serves it) and in tests.
   if (existsSync(webDir)) app.register(fastifyStatic, { root: webDir });

@@ -33,8 +33,11 @@
 - `webhook.test.ts` needs Postgres on 55432 (`docker compose up -d db`). CI service container is Stage 4.
 - Pending Stage 2 decisions: `ended`+`completed` never answered; `answered` before `queued`.
 
+## Status
+Stage 1 committed and pushed by the user (2026-12-11). Session ended here.
+
 ## Next
-Stage 2: Claude writes `RunState` types and tests for `deriveRunState`; the user writes its body. Then `loadRunEvents`, `computeStats`, `GET /api/stats`, `GET /api/runs`, and `--pack all`.
+Stage 2: Claude writes `RunState` types and tests for `deriveRunState`; the user writes its body. First ask the user to decide the two open Stage 2 cases (above). Then `loadRunEvents`, `computeStats`, `GET /api/stats`, `GET /api/runs`, and `--pack all`.
 
 ## Suggested commit(s)
 1. `feat: validate webhook events into typed domain events` — src/server/state.ts, src/server/validate.ts, test/validate.test.ts

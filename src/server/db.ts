@@ -1,6 +1,6 @@
 import pg from 'pg';
 import type { FastifyBaseLogger } from 'fastify';
-import type { CallCenterEvent } from './state.js';
+import type { AgentStatus, CallCenterEvent, EndReason } from './state.js';
 
 // All SQL lives in this file.
 
@@ -69,4 +69,70 @@ export async function insertEvent(pool: pg.Pool, e: CallCenterEvent): Promise<bo
     [e.runId, e.eventId, e.type, new Date(e.occurredAtMs), callId, agentId, data],
   );
   return result.rowCount === 1;
+}
+
+/** A stored row. Only validated events are stored, so `data` holds the fields toRow wrote. */
+interface EventRow {
+  run_id: string;
+  event_id: string;
+  type: CallCenterEvent['type'];
+  occurred_at: Date;
+  call_id: string | null;
+  agent_id: string | null;
+  data: { from?: string; queue?: string; reason?: EndReason; status?: AgentStatus; name?: string };
+}
+
+/** The reverse of toRow. Trusts the row: it was validated before it was stored. */
+function fromRow(r: EventRow): CallCenterEvent {
+  const base = { runId: r.run_id, eventId: r.event_id, occurredAtMs: r.occurred_at.getTime() };
+  const callId = r.call_id ?? '';
+  const agentId = r.agent_id ?? '';
+  switch (r.type) {
+    case 'call.queued':
+      return { ...base, type: r.type, callId, from: r.data.from ?? '', queue: r.data.queue ?? '' };
+    case 'call.ringing':
+    case 'call.answered':
+      return { ...base, type: r.type, callId, agentId };
+    case 'call.ended':
+      return { ...base, type: r.type, callId, reason: r.data.reason ?? 'completed' };
+    case 'agent.status_changed':
+      return {
+        ...base,
+        type: r.type,
+        agentId,
+        status: r.data.status ?? 'offline',
+        name: r.data.name ?? '',
+      };
+  }
+}
+
+/** Every stored event of one run, in no particular order (deriveRunState does not need one). */
+export async function loadRunEvents(pool: pg.Pool, runId: string): Promise<CallCenterEvent[]> {
+  const { rows } = await pool.query<EventRow>(
+    `SELECT run_id, event_id, type, occurred_at, call_id, agent_id, data
+       FROM events WHERE run_id = $1`,
+    [runId],
+  );
+  return rows.map(fromRow);
+}
+
+export interface RunSummary {
+  run_id: string;
+  events: number;
+  last_received_at: string;
+}
+
+/**
+ * Runs, most recently active first. Ordered by received_at because every simulator run uses
+ * the same simulated clock; this orders the list only and never feeds call or agent state.
+ */
+export async function listRuns(pool: pg.Pool, limit = 50): Promise<RunSummary[]> {
+  const { rows } = await pool.query<{ run_id: string; events: number; last_received_at: Date }>(
+    `SELECT run_id, count(*)::int AS events, max(received_at) AS last_received_at
+       FROM events GROUP BY run_id
+      ORDER BY last_received_at DESC, run_id
+      LIMIT $1`,
+    [limit],
+  );
+  return rows.map((r) => ({ ...r, last_received_at: r.last_received_at.toISOString() }));
 }
