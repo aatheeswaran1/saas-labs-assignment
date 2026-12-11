@@ -66,6 +66,68 @@ export interface RunState {
  * of `events`, including duplicates (same `eventId` more than once).
  */
 export function deriveRunState(events: readonly CallCenterEvent[]): RunState {
-  // Written by the user (see CLAUDE.md). test/state.test.ts is the spec.
-  throw new Error(`deriveRunState not implemented (${events.length} events)`);
+  // Dedupe by eventId, then replay in (occurred_at, event_id) order. In that order,
+  // "first" for a call means "set only if still null" and "latest" for an agent means
+  // "always overwrite". Arrival order never matters.
+  const unique = new Map(events.map((e) => [e.eventId, e]));
+  const ordered = [...unique.values()].sort(byOccurrence);
+
+  const calls = new Map<string, CallState>();
+  const agents = new Map<string, AgentState>();
+  let nowMs: number | null = null;
+
+  for (const e of ordered) {
+    nowMs = e.occurredAtMs; // ascending order: the last one is the latest
+    if (e.type === 'agent.status_changed') {
+      agents.set(e.agentId, {
+        agentId: e.agentId,
+        name: e.name,
+        status: e.status,
+        changedAtMs: e.occurredAtMs,
+      });
+      continue;
+    }
+    const call = calls.get(e.callId) ?? emptyCall(e.callId);
+    calls.set(e.callId, call);
+    if (e.type === 'call.queued' && call.queuedAtMs === null) {
+      call.from = e.from;
+      call.queue = e.queue;
+      call.queuedAtMs = e.occurredAtMs;
+    } else if (e.type === 'call.answered' && call.answeredAtMs === null) {
+      call.answeredAtMs = e.occurredAtMs;
+      call.agentId = e.agentId;
+    } else if (e.type === 'call.ended' && call.endedAtMs === null) {
+      call.endedAtMs = e.occurredAtMs;
+      call.endReason = e.reason;
+    }
+    // call.ringing only makes the call exist.
+  }
+
+  return {
+    nowMs,
+    calls: [...calls.values()].sort((a, b) => compareStrings(a.callId, b.callId)),
+    agents: [...agents.values()].sort((a, b) => compareStrings(a.agentId, b.agentId)),
+  };
+}
+
+function byOccurrence(a: CallCenterEvent, b: CallCenterEvent): number {
+  return a.occurredAtMs - b.occurredAtMs || compareStrings(a.eventId, b.eventId);
+}
+
+/** Plain code-unit comparison: deterministic, unlike localeCompare. */
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function emptyCall(callId: string): CallState {
+  return {
+    callId,
+    from: null,
+    queue: null,
+    queuedAtMs: null,
+    answeredAtMs: null,
+    agentId: null,
+    endedAtMs: null,
+    endReason: null,
+  };
 }
