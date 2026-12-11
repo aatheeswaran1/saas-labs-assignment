@@ -26,10 +26,11 @@ src/server/
   config.ts     reads and validates env; refuses to start without WEBHOOK_SECRET
   db.ts         pool, schema, insertEvent, loadRunEvents, listRuns (all SQL lives here)
   webhook.ts    POST /webhooks/calls: signature -> parse -> validate -> store
-  api.ts        GET /api/stats, GET /api/runs: load -> derive -> compute
+  api.ts        GET /api/stats, /api/runs, /api/dashboard, /api/live (SSE): load -> derive -> compute
   validate.ts   pure: raw JSON -> typed event or a 400 reason
   state.ts      pure: types + deriveRunState(events)  (body written by the user)
   stats.ts      pure: computeStats(state)
+  view.ts       pure: buildDashboard(state): the snapshot the dashboard renders (web imports its types)
   live.ts       SSE hub: subscribers per run, throttled snapshots, heartbeat
 src/web/        React dashboard
 test/           Vitest, mirrors src/server

@@ -25,10 +25,10 @@ export function waitMs(call: CallState): number | null {
   return wait >= 0 ? wait : null;
 }
 
-const isAnswered = (c: CallState) => c.answeredAtMs !== null;
-const isEnded = (c: CallState) => c.endReason !== null;
+export const isAnswered = (c: CallState) => c.answeredAtMs !== null;
+export const isEnded = (c: CallState) => c.endReason !== null;
 /** Answered wins: an answered call is never abandoned. */
-const isAbandoned = (c: CallState) => !isAnswered(c) && c.endReason === 'abandoned';
+export const isAbandoned = (c: CallState) => !isAnswered(c) && c.endReason === 'abandoned';
 
 /** Rounds to 1 decimal. Only applied at the output. */
 const round1 = (x: number) => Math.round(x * 10) / 10;

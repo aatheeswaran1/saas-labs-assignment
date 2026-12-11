@@ -7,6 +7,8 @@ import { validateEvent } from './validate.js';
 export interface WebhookOptions {
   pool: pg.Pool;
   webhookSecret: string;
+  /** Called after an event is committed (not for duplicates). Feeds the live dashboard. */
+  onStored: (runId: string) => void;
 }
 
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/i;
@@ -23,7 +25,7 @@ export function verifySignature(secret: string, body: Buffer, header: unknown): 
 /** POST /webhooks/calls: signature -> parse -> validate -> store, in that order. */
 export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (
   app,
-  { pool, webhookSecret },
+  { pool, webhookSecret, onStored },
 ) => {
   // The signature covers the raw bytes, so this plugin takes every body as a Buffer.
   // Registered as a plugin, this parser does not leak to other routes.
@@ -58,6 +60,7 @@ export const webhookRoutes: FastifyPluginAsync<WebhookOptions> = async (
     const { runId, eventId, type } = result.event;
     const stored = await insertEvent(pool, result.event);
     req.log.info({ runId, eventId, type, duplicate: !stored }, 'webhook event');
+    if (stored) onStored(runId);
     return reply.code(200).send({ status: stored ? 'stored' : 'duplicate' });
   });
 };

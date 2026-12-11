@@ -4,7 +4,8 @@ import Fastify, { type FastifyServerOptions } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import type pg from 'pg';
 import type { Config } from './config.js';
-import { apiRoutes } from './api.js';
+import { apiRoutes, loadDashboard } from './api.js';
+import { createLiveHub } from './live.js';
 import { webhookRoutes } from './webhook.js';
 
 export interface AppDeps {
@@ -36,8 +37,15 @@ export function buildApp({ config, pool, logger = false, webDir = resolve('dist/
   // Liveness only. Must not touch the database: Render and the keep-alive pinger hit it.
   app.get('/health', async () => ({ status: 'ok' }));
 
-  app.register(webhookRoutes, { pool, webhookSecret: config.webhookSecret });
-  app.register(apiRoutes, { pool });
+  // One hub per app (not a module singleton), so each test app gets its own.
+  const hub = createLiveHub({
+    loadSnapshot: (runId) => loadDashboard(pool, runId, config.slaThresholdPercent),
+    onError: (err, runId) => app.log.error({ err, runId }, 'live snapshot failed'),
+  });
+  app.addHook('onClose', async () => hub.close());
+
+  app.register(webhookRoutes, { pool, webhookSecret: config.webhookSecret, onStored: hub.notify });
+  app.register(apiRoutes, { pool, hub, slaThresholdPercent: config.slaThresholdPercent });
 
   // The built dashboard. Absent in dev (Vite serves it) and in tests.
   if (existsSync(webDir)) app.register(fastifyStatic, { root: webDir });

@@ -4,6 +4,7 @@ import { buildApp } from '../src/server/app.js';
 import { loadConfig } from '../src/server/config.js';
 import { createPool, ensureSchema, listRuns, loadRunEvents } from '../src/server/db.js';
 import { validateEvent } from '../src/server/validate.js';
+import type { Dashboard } from '../src/server/view.js';
 
 // Runs against a real Postgres, like webhook.test.ts. Each test uses its own run_id.
 const DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://app:app@localhost:55432/app';
@@ -171,5 +172,78 @@ describe('listRuns and GET /api/runs', () => {
       events: expect.any(Number),
       last_received_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
     });
+  });
+});
+
+describe('GET /api/dashboard', () => {
+  it('builds the dashboard snapshot from stored events', async () => {
+    const runId = newRun();
+    for (const e of scenario(runId)) await send(e);
+    const res = await app.inject(`/api/dashboard?run_id=${encodeURIComponent(runId)}`);
+    expect(res.statusCode).toBe(200);
+    const d = res.json<Dashboard>();
+    expect(d.run_id).toBe(runId);
+    expect(d.now_ms).toBe(T0 + 70_000);
+    expect(d.sla_threshold_percent).toBe(80);
+    expect(d.waiting).toEqual([{ call_id: 'c4', from: '…1234', queue: 'support', wait_ms: 0 }]);
+    expect(d.recent.map((c) => [c.call_id, c.outcome])).toEqual([
+      ['c1', 'answered'],
+      ['c3', 'in_progress'],
+      ['c2', 'abandoned'],
+    ]);
+  });
+
+  it('answers 400 without run_id', async () => {
+    expect((await app.inject('/api/dashboard')).statusCode).toBe(400);
+  });
+});
+
+describe('GET /api/live (SSE)', () => {
+  /** Reads SSE messages from a live response until `count` snapshots have arrived. */
+  async function readSnapshots(res: Response, count: number): Promise<Dashboard[]> {
+    const reader = res.body?.pipeThrough(new TextDecoderStream()).getReader();
+    if (!reader) throw new Error('no body');
+    const snapshots: Dashboard[] = [];
+    let buffer = '';
+    while (snapshots.length < count) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let end: number;
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (block.includes('event: snapshot') && data) snapshots.push(JSON.parse(data));
+      }
+    }
+    await reader.cancel();
+    return snapshots;
+  }
+
+  it('sends a snapshot on connect and a fresh one after a stored event', async () => {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const runId = newRun();
+    const [first, ...rest] = scenario(runId);
+    if (first) await send(first);
+
+    const res = await fetch(`${address}/api/live?run_id=${encodeURIComponent(runId)}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/event-stream');
+
+    const reading = readSnapshots(res, 2);
+    await new Promise((r) => setTimeout(r, 100)); // let the connect snapshot go out first
+    for (const e of rest) await send(e);
+    const [onConnect, afterChange] = await reading;
+
+    expect(onConnect?.stats.total_calls).toBe(0);
+    expect(onConnect?.agents).toHaveLength(1);
+    expect(afterChange?.run_id).toBe(runId);
+    // Throttled: may not include every event yet, but it saw at least one more.
+    expect(afterChange?.stats.total_calls).toBeGreaterThan(0);
+  });
+
+  it('answers 400 without run_id', async () => {
+    expect((await app.inject('/api/live')).statusCode).toBe(400);
   });
 });
