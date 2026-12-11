@@ -4,6 +4,7 @@ import Fastify, { type FastifyServerOptions } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import type pg from 'pg';
 import type { Config } from './config.js';
+import { webhookRoutes } from './webhook.js';
 
 export interface AppDeps {
   config: Config;
@@ -19,14 +20,34 @@ export const loggerOptions = {
 };
 
 /** Builds the app without starting it. Tests call this and use app.inject(). */
-export function buildApp({ logger = false, webDir = resolve('dist/web') }: AppDeps) {
+export function buildApp({ config, pool, logger = false, webDir = resolve('dist/web') }: AppDeps) {
   const app = Fastify({ logger, bodyLimit: 64 * 1024 });
+
+  // Client errors (413 body too large, 415, ...) keep their status and short message.
+  // Anything else is ours: log it, and do not leak details to the caller.
+  app.setErrorHandler((err, req, reply) => {
+    const status = clientErrorStatus(err);
+    if (status && err instanceof Error) return reply.code(status).send({ error: err.message });
+    req.log.error({ err }, 'unhandled error');
+    return reply.code(500).send({ error: 'internal error' });
+  });
 
   // Liveness only. Must not touch the database: Render and the keep-alive pinger hit it.
   app.get('/health', async () => ({ status: 'ok' }));
+
+  app.register(webhookRoutes, { pool, webhookSecret: config.webhookSecret });
 
   // The built dashboard. Absent in dev (Vite serves it) and in tests.
   if (existsSync(webDir)) app.register(fastifyStatic, { root: webDir });
 
   return app;
+}
+
+/** The 4xx status Fastify attached to an error (e.g. 413 body too large), if any. */
+function clientErrorStatus(err: unknown): number | undefined {
+  if (typeof err !== 'object' || err === null || !('statusCode' in err)) return undefined;
+  const { statusCode } = err;
+  return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500
+    ? statusCode
+    : undefined;
 }
